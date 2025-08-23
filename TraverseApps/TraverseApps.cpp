@@ -119,99 +119,62 @@ void WriteSuites(BMessenger &obj)
 	}
 }
 
-void WriteView(BMessenger &view)
+void WriteList(BMessenger &target, const char *specifier, void (*writer)(BMessenger &))
 {
-	BMessage spec, reply;
-	int32 count;
-	BMessenger view2;
 	status_t res;
-	printf("BView(");
-	WriteSuites(view); printf(", ");
-	WriteStringProp(view, "InternalName"); printf(", ");
-	WriteRectProp(view, "Frame");
-	printf(")\n");
+	int32 count;
+
 	indent++;
-	spec = BMessage(B_COUNT_PROPERTIES);
-	spec.AddSpecifier("View");
+	BMessage spec(B_COUNT_PROPERTIES);
+	spec.AddSpecifier(specifier);
 	
-	if ((res = GetInt32(count, view, spec)) != B_OK) {
+	if ((res = GetInt32(count, target, spec)) != B_OK) {
 		Indent(); WriteError(res); printf("\n");
 	} else {
 		for (int32 i = 0; i < count; i++) {
 			Indent(); printf("%d: ", i);
 			spec = BMessage(B_GET_PROPERTY);
-			spec.AddSpecifier("View", i);
-			if ((res = GetMessenger(view2, view, spec)) != B_OK) {
+			spec.AddSpecifier(specifier, i);
+			BMessenger child;
+			if ((res = GetMessenger(child, target, spec)) != B_OK) {
 				WriteError(res); printf("\n");
 			} else {
-				WriteView(view2);
+				writer(child);
 			}
 		}
 	}
 	indent--;
 }
 
+void WriteView(BMessenger &view)
+{
+	printf("BView(");
+	WriteSuites(view); printf(", ");
+	WriteStringProp(view, "InternalName"); printf(", ");
+	WriteRectProp(view, "Frame");
+	printf(")\n");
+	WriteList(view, "View", WriteView);
+}
+
 void WriteWindow(BMessenger &wnd)
 {
-	BMessage spec, reply;
-	int32 count;
-	BMessenger view;
-	status_t res;
 	printf("BWindow(");
 	WriteSuites(wnd); printf(", ");
 	WriteStringProp(wnd, "InternalName"); printf(", ");
 	WriteStringProp(wnd, "Title"); printf(", ");
 	WriteRectProp(wnd, "Frame");
 	printf(")\n");
-	indent++;
-	spec = BMessage(B_COUNT_PROPERTIES);
-	spec.AddSpecifier("View");
-	if ((res = GetInt32(count, wnd, spec)) != B_OK) {
-		Indent(); WriteError(res); printf("\n");
-	} else {
-		for (int32 i = 0; i < count; i++) {
-			Indent(); printf("%d: ", i);
-			spec = BMessage(B_GET_PROPERTY);
-			spec.AddSpecifier("View", i);
-			if ((res = GetMessenger(view, wnd, spec)) != B_OK) {
-				WriteError(res); printf("\n");
-			} else {
-				WriteView(view);
-			}
-		}
-	}
-	indent--;
+	WriteList(wnd, "View", WriteView);
 }
 
 void WriteApp(BMessenger &app)
 {
-	BMessage spec, reply;
 	app_info info;
-	int32 count;
-	BMessenger wnd;
-	status_t res;
 	be_roster->GetRunningAppInfo(app.Team(), &info);
 	printf("BApplication(");
 	WriteSuites(app); printf(", ");
 	WriteString(info.signature); printf(")\n");
-	indent++;
-	spec = BMessage(B_COUNT_PROPERTIES);
-	spec.AddSpecifier("Window");
-	if ((res = GetInt32(count, app, spec)) != B_OK) {
-		Indent(); WriteError(res); printf("\n");
-	} else {
-		for (int32 i = 0; i < count; i++) {
-			Indent(); printf("%d: ", i);
-			spec = BMessage(B_GET_PROPERTY);
-			spec.AddSpecifier("Window", i);
-			if ((res = GetMessenger(wnd, app, spec)) != B_OK) {
-				WriteError(res); printf("\n");
-			} else {
-				WriteWindow(wnd);
-			}
-		}
-	}
-	indent--;
+	WriteList(app, "Window", WriteWindow);
 }
 
 int main()
