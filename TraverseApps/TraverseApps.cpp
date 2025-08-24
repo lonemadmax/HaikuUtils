@@ -6,9 +6,24 @@
 #include <Messenger.h>
 #include <List.h>
 #include <String.h>
+#include <StringList.h>
 #include <stdio.h>
+#include <map>
+
+
+bool Write(BMessenger &);
 
 int indent = 0;
+
+struct SuiteHandler {
+	const char *name;
+	void (*WriteProperties)(BMessenger &);
+	const char *list[4];
+};
+
+#define HandlersMap std::map<BString, SuiteHandler>
+HandlersMap handlers;
+
 
 void Indent()
 {
@@ -95,12 +110,10 @@ void WriteRectProp(BMessenger &obj, const char *field)
 	}
 }
 
-void WriteSuites(BMessenger &obj)
+BStringList GetSuites(BMessenger &obj)
 {
 	BMessage spec, reply;
-	type_code type;
-	int32 count;
-	const char *str;
+	BStringList suites;
 	status_t res;
 	spec = BMessage(B_GET_SUPPORTED_SUITES);
 	if (
@@ -108,18 +121,12 @@ void WriteSuites(BMessenger &obj)
 	) {
 		Indent(); WriteError(res);
 	} else {
-		printf("(");
-		reply.GetInfo("suites", &type, &count);
-		for (int32 i = 0; i < count; i++) {
-			if (i > 0) {printf(", ");}
-			reply.FindString("suites", i, &str);
-			WriteString(str);
-		}
-		printf(")");
+		reply.FindStrings("suites", &suites);
 	}
+	return suites;
 }
 
-void WriteList(BMessenger &target, const char *specifier, void (*writer)(BMessenger &))
+void WriteList(BMessenger &target, const char *specifier)
 {
 	status_t res;
 	int32 count;
@@ -139,7 +146,7 @@ void WriteList(BMessenger &target, const char *specifier, void (*writer)(BMessen
 			if ((res = GetMessenger(child, target, spec)) != B_OK) {
 				WriteError(res); printf("\n");
 			} else {
-				writer(child);
+				Write(child);
 			}
 		}
 	}
@@ -148,38 +155,69 @@ void WriteList(BMessenger &target, const char *specifier, void (*writer)(BMessen
 
 void WriteView(BMessenger &view)
 {
-	printf("BView(");
-	WriteSuites(view); printf(", ");
 	WriteStringProp(view, "InternalName"); printf(", ");
 	WriteRectProp(view, "Frame");
-	printf(")\n");
-	WriteList(view, "View", WriteView);
 }
 
 void WriteWindow(BMessenger &wnd)
 {
-	printf("BWindow(");
-	WriteSuites(wnd); printf(", ");
 	WriteStringProp(wnd, "InternalName"); printf(", ");
 	WriteStringProp(wnd, "Title"); printf(", ");
 	WriteRectProp(wnd, "Frame");
-	printf(")\n");
-	WriteList(wnd, "View", WriteView);
 }
 
 void WriteApp(BMessenger &app)
 {
 	app_info info;
 	be_roster->GetRunningAppInfo(app.Team(), &info);
-	printf("BApplication(");
-	WriteSuites(app); printf(", ");
-	WriteString(info.signature); printf(")\n");
-	WriteList(app, "Window", WriteWindow);
+	WriteString(info.signature);
+}
+
+bool Write(BMessenger &target)
+{
+	BStringList suites = GetSuites(target);
+	int count = suites.CountStrings();
+	int first, last;
+	bool handled = false;
+
+	for (int i = 0; i < count; i++) {
+		HandlersMap::iterator match = handlers.find(suites.StringAt(i));
+		if (match != handlers.end()) {
+			if (!handled) {
+				handled = true;
+				printf("%s((\"%s\"), ", match->second.name, suites.Join("\", \"").String());
+				first = i;
+			} else {
+				printf(", ");
+			}
+			match->second.WriteProperties(target);
+			last = i;
+		}
+	}
+	if (!handled) return false;
+	printf(")\n");
+
+	for (int i = first; i <= last; i++) {
+		HandlersMap::iterator match = handlers.find(suites.StringAt(i));
+		if (match != handlers.end()) {
+			const char **properties = match->second.list;
+			for (int j = 0; properties[j] != NULL; j++) {
+				WriteList(target, properties[j]);
+			}
+		}
+	}
+
+	return true;
 }
 
 int main()
 {
 	BApplication application("application/x-vnd.Test-App");
+
+	handlers["suite/vnd.Be-application"] = (SuiteHandler){"BApplication", WriteApp, {"Window", NULL}};
+	handlers["suite/vnd.Be-window"] = (SuiteHandler){"BWindow", WriteWindow, {"View", NULL}};
+	handlers["suite/vnd.Be-view"] = (SuiteHandler){"BView", WriteView, {"View", NULL}};
+
 	BList appList;
 	BMessenger app;
 	be_roster->GetAppList(&appList);
@@ -187,7 +225,11 @@ int main()
 		team_id team = (team_id)(intptr_t)appList.ItemAt(i);
 		if (team != be_app->Team()) {
 			app = BMessenger(NULL, team);
-			Indent(); WriteApp(app);
+			if (!Write(app)) {
+				printf("BApplication((), ");
+				WriteApp(app);
+				printf(")\n");
+			}
 		}
 	}
 	return 0;
